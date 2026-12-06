@@ -352,8 +352,7 @@ body {
   display: none;
 }
 
-.eye-gaze-cal__status,
-.eye-gaze-cal__esc {
+.eye-gaze-cal__status {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
@@ -371,10 +370,122 @@ body {
   color: #a8f5ba;
 }
 
-.eye-gaze-cal__esc {
-  bottom: 2.2vh;
+.eye-gaze-cal__status.is-quiet {
+  opacity: 0.35;
+}
+
+/* Works in full screen too, where the browser keeps Esc for itself. */
+.eye-gaze-cal__cursor {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid rgba(97, 240, 139, 0.22);
+  border-radius: 999px;
+  background: rgba(2, 8, 3, 0.66);
+  color: rgba(231, 247, 233, 0.7);
+  font: inherit;
   font-size: 0.75rem;
-  color: rgba(231, 247, 233, 0.5);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.eye-gaze-cal__cursor:hover,
+.eye-gaze-cal__cursor:focus-visible {
+  color: #a8f5ba;
+  border-color: rgba(97, 240, 139, 0.5);
+}
+
+/* Set-up step: face in the camera box, then Start (also enters full screen). */
+.eye-gaze-ready {
+  position: fixed;
+  left: 50%;
+  top: calc(14vh + 260px);
+  width: min(92vw, 34rem);
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.eye-gaze-ready__title {
+  margin: 0 0 0.6rem;
+  font-size: clamp(1rem, 2.4vw, 1.2rem);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a8f5ba;
+}
+
+.eye-gaze-ready__text,
+.eye-gaze-ready__msg {
+  margin: 0 0 0.8rem;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: rgba(231, 247, 233, 0.82);
+}
+
+.eye-gaze-ready__msg {
+  color: #ffd27a;
+}
+
+.eye-gaze-ready__actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.eye-gaze-ready__actions .eye-gaze-cal__cursor {
+  position: static;
+}
+
+.eye-gaze-ready__start {
+  padding: 0.6rem 1.3rem;
+  border: 1px solid rgba(97, 240, 139, 0.55);
+  border-radius: 999px;
+  background: rgba(97, 240, 139, 0.18);
+  color: #e7f7e9;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.eye-gaze-ready__start:hover,
+.eye-gaze-ready__start:focus-visible {
+  background: rgba(97, 240, 139, 0.3);
+  outline: none;
+}
+
+/* Re-enter full screen whenever it is off (refused, or ended with Esc). */
+.eye-gaze-fs {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 12;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid rgba(97, 240, 139, 0.22);
+  border-radius: 999px;
+  background: rgba(2, 8, 3, 0.55);
+  color: rgba(231, 247, 233, 0.75);
+  font: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.3s ease;
+}
+
+.eye-gaze-fs:hover,
+.eye-gaze-fs:focus-visible {
+  opacity: 1;
+}
+
+.eye-gaze-fs[hidden] {
+  display: none;
 }
 
 .eye-gaze-cal__dot {
@@ -414,6 +525,13 @@ body {
 @keyframes eye-gaze-fill {
   from { --p: 0; }
   to { --p: 1; }
+}
+
+/* During set-up the camera view is large and centred, so the face box is easy to fill. */
+body.eye-gaze-setting-up #webgazerVideoContainer {
+  top: 14vh !important;
+  left: calc(50vw - 160px) !important;
+  transform: none;
 }
 
 /* WebGazer's camera preview: small, between the top calibration points. */

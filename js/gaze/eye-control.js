@@ -7,12 +7,23 @@
  *
  * Raw samples have exactly one consumer at a time: the calibration sweep
  * while it samples, otherwise the pipeline.
+ *
+ * A calibration holds only for the view it was made in (WebGazer maps eye
+ * images to positions in this view). If the view changes, e.g. full screen
+ * ends, calibration restarts, or live gaze pauses until the view is back or
+ * the visitor recalibrates.
  */
 import { createWebGazerSource } from "./webgazer-source.js";
 import { createGazePipeline } from "./pipeline.js";
-import { calibrate } from "./calibration.js";
+import { calibrate, readyStep } from "./calibration.js";
+import { requestFullscreenBestEffort } from "../fullscreen.js";
 
 const LOST_AFTER_MS = 1200;
+const ROUGH_PX = 200;
+const VIEW_CHANGED = "view-changed";
+
+/** Size and screen position of this page's view. */
+const viewKey = () => `${window.innerWidth}x${window.innerHeight}@${window.screenX},${window.screenY}`;
 
 /** Short message at the bottom of the piece. */
 export function showNotice(root, text, ms = 4200) {
@@ -41,6 +52,18 @@ function hudMarkup() {
 const accuracyText = (fit) =>
   Number.isFinite(fit.accuracyAfter) ? `Eyes · ±${Math.round(fit.accuracyAfter)} px` : "Eyes · accuracy unknown";
 
+function calibrationNotice(fit, accuracy) {
+  if (!Number.isFinite(fit.accuracyBefore)) {
+    return "The camera could not see your face well. Face it in good light, then Recalibrate.";
+  }
+  if (fit.accuracyAfter > ROUGH_PX) {
+    return `${accuracy}: rough. Recalibrate with your face centred and your head still.`;
+  }
+  return `${accuracy}. Look around: she follows your eyes.`;
+}
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
 /**
  * @param {{
  *   root: HTMLElement,
@@ -56,6 +79,9 @@ export async function startEyeControl({ root, onGaze, onExit }) {
   let rawSink = null;
   let calibrating = false;
   let lastSampleAt = 0;
+  /** The view the current calibration was made in (null: none yet). */
+  let calibratedView = null;
+  const viewOk = () => viewKey() === calibratedView;
 
   const dot = document.createElement("div");
   dot.className = "eye-gaze-dot";
@@ -72,7 +98,7 @@ export async function startEyeControl({ root, onGaze, onExit }) {
 
   const onSample = (raw) => {
     if (rawSink) return rawSink(raw);
-    if (calibrating) return;
+    if (calibrating || !viewOk()) return; // a calibration from another view would point her wrong
     const now = performance.now();
     lastSampleAt = now;
     const out = pipeline.push(now, raw.x, raw.y);
@@ -83,6 +109,9 @@ export async function startEyeControl({ root, onGaze, onExit }) {
   let controller = null;
   let stopped = false;
   let accuracy = "Eyes";
+  let warnedView = false;
+
+  const clearBodyState = () => document.body.classList.remove("eye-gaze-setting-up", "eye-gaze-calibrating");
 
   const stop = () => {
     if (stopped) return;
@@ -94,7 +123,7 @@ export async function startEyeControl({ root, onGaze, onExit }) {
     dot.remove();
     layer.remove();
     hud.remove();
-    document.body.classList.remove("eye-gaze-calibrating");
+    clearBodyState();
   };
 
   const exit = (reason) => {
@@ -102,42 +131,76 @@ export async function startEyeControl({ root, onGaze, onExit }) {
     onExit(reason);
   };
 
+  // Outside full screen, Esc leaves calibration. In full screen the browser
+  // takes Esc to end full screen; that view change restarts calibration.
   const onKey = (e) => {
     if (e.key === "Escape" && calibrating) exit("Calibration cancelled. Using the cursor.");
   };
+  layer.addEventListener("click", (e) => {
+    if (e.target instanceof Element && e.target.closest('[data-action="cursor"]')) {
+      exit("Using the cursor. The camera is off.");
+    }
+  });
+
+  /** One attempt: set-up step, full screen, settle, dots in that one view. */
+  async function attempt(message) {
+    controller = new AbortController();
+    const { signal } = controller;
+    document.body.classList.add("eye-gaze-setting-up");
+    await readyStep(layer, message, signal);
+    document.body.classList.remove("eye-gaze-setting-up");
+    layer.innerHTML = "";
+    await requestFullscreenBestEffort(); // from the Start click; refused is fine
+    await new Promise((r) => setTimeout(r, 450));
+    await nextFrame();
+    if (signal.aborted) throw signal.reason;
+
+    const view = viewKey();
+    const onResize = () => {
+      if (viewKey() !== view) controller.abort(VIEW_CHANGED);
+    };
+    window.addEventListener("resize", onResize);
+    document.body.classList.add("eye-gaze-calibrating");
+    source.forget();
+    try {
+      const fit = await calibrate({ layer, source, setRawSink: (sink) => (rawSink = sink), signal });
+      return { fit, view };
+    } finally {
+      window.removeEventListener("resize", onResize);
+      document.body.classList.remove("eye-gaze-calibrating");
+    }
+  }
 
   async function runCalibration() {
     calibrating = true;
     hud.hidden = true;
-    controller = new AbortController();
-    document.body.classList.add("eye-gaze-calibrating");
-    source.forget();
     source.setPreviewVisible(true);
+    let message = "";
+    let result = null;
     try {
-      const fit = await calibrate({
-        layer,
-        source,
-        setRawSink: (sink) => (rawSink = sink),
-        signal: controller.signal,
-      });
-      pipeline.setCorrection(fit.correction);
-      pipeline.reset();
-      accuracy = accuracyText(fit);
-      stateEl.textContent = accuracy;
-      showNotice(
-        root,
-        Number.isFinite(fit.accuracyBefore)
-          ? `${accuracy}. Look around: she follows your eyes.`
-          : "The camera could not see your face well. Face it in good light, then Recalibrate.",
-        6000
-      );
+      while (!result) {
+        try {
+          result = await attempt(message);
+        } catch (err) {
+          if (err !== VIEW_CHANGED || stopped) throw err;
+          message = "The view changed (for example full screen ended), so calibration starts again in this view.";
+        }
+      }
     } catch (err) {
-      if (err?.name !== "AbortError") exit("Calibration failed. Using the cursor.");
+      if (!stopped) exit("Calibration failed. Using the cursor.");
       return;
     } finally {
       calibrating = false;
-      document.body.classList.remove("eye-gaze-calibrating");
+      clearBodyState();
     }
+    const { fit, view } = result;
+    calibratedView = view;
+    warnedView = false;
+    pipeline.setCorrection(fit.correction);
+    pipeline.reset();
+    accuracy = accuracyText(fit);
+    stateEl.textContent = accuracy;
+    showNotice(root, calibrationNotice(fit, accuracy), 6500);
     source.setPreviewVisible(false);
     hud.querySelector('[data-hud="camera"]').setAttribute("aria-pressed", "false");
     hud.hidden = false;
@@ -166,12 +229,18 @@ export async function startEyeControl({ root, onGaze, onExit }) {
     }
   });
 
-  // Face lost (looked away, left, too dark): say so; the face holds still.
+  // Say what holds her still: a changed view, or a face the camera lost.
   const watchdog = setInterval(() => {
-    if (calibrating || stopped) return;
-    const lost = performance.now() - lastSampleAt > LOST_AFTER_MS;
-    hud.classList.toggle("is-lost", lost);
-    stateEl.textContent = lost ? "Looking for your face…" : accuracy;
+    if (calibrating || stopped || calibratedView === null) return;
+    const moved = !viewOk();
+    if (moved && !warnedView) {
+      warnedView = true;
+      showNotice(root, "The view changed, so the calibration no longer fits. Go back to full screen or Recalibrate.", 7000);
+    }
+    if (!moved) warnedView = false;
+    const lost = !moved && performance.now() - lastSampleAt > LOST_AFTER_MS;
+    hud.classList.toggle("is-lost", moved || lost);
+    stateEl.textContent = moved ? "View changed · Recalibrate" : lost ? "Looking for your face…" : accuracy;
   }, 250);
 
   window.addEventListener("keydown", onKey);

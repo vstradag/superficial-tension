@@ -3,6 +3,7 @@ import { findKNearest, findNearestToOrigin } from "./gazeFrames.js";
 import { GazeCanvasRenderer } from "./renderGazeCanvas.js";
 import { eyeControlSupported } from "./gaze/webgazer-source.js";
 import { startEyeControl, showNotice } from "./gaze/eye-control.js";
+import { requestFullscreenBestEffort, mountFullscreenButton } from "./fullscreen.js";
 
 /** Mirror X: screen-left matches subject's left gaze in frame (camera vs viewer). */
 const FLIP_GAZE_X = true;
@@ -154,27 +155,6 @@ async function warmupIntroAssets(renderer, frames, neutralEntry, resolveUrl, int
 }
 
 /**
- * Browsers require a user gesture; call from click only.
- * @returns {Promise<void>}
- */
-function requestFullscreenBestEffort() {
-  const el = document.documentElement;
-  const req =
-    el.requestFullscreen ||
-    el.webkitRequestFullscreen ||
-    el.msRequestFullscreen;
-  if (!req) return Promise.resolve();
-  try {
-    const p = req.call(el);
-    return p && typeof p.then === "function"
-      ? p.then(() => {}).catch(() => {})
-      : Promise.resolve();
-  } catch {
-    return Promise.resolve();
-  }
-}
-
-/**
  * @param {HTMLElement} root
  * @param {() => void} fit
  * @param {Partial<{ introSelector: string, introHideMs: number }>} [options]
@@ -292,12 +272,14 @@ export async function mountEyeGaze(root, options = {}) {
     fit();
     await waitForIntroDismiss(root, fit, options);
     renderer.drawSingleFrame(neutral);
+    const unmountFs = mountFullscreenButton(root);
     const ro = new ResizeObserver(() => {
       fit();
       renderer.drawSingleFrame(neutral);
     });
     ro.observe(root);
     return () => {
+      unmountFs();
       ro.disconnect();
     };
   }
@@ -309,6 +291,7 @@ export async function mountEyeGaze(root, options = {}) {
 
   const ro = new ResizeObserver(() => fit());
   ro.observe(root);
+  const unmountFs = mountFullscreenButton(root);
 
   /** Who moves her gaze. Exactly one at a time. */
   let control = /** @type {"cursor" | "eyes"} */ ("cursor");
@@ -428,6 +411,7 @@ export async function mountEyeGaze(root, options = {}) {
   return () => {
     window.cancelAnimationFrame(rafId);
     eyes?.stop();
+    unmountFs();
     window.removeEventListener("mousemove", onMouseMove);
     if (touchSurface) {
       touchSurface.removeEventListener("touchstart", onTouchStart);
