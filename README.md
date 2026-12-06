@@ -13,6 +13,25 @@ Open http://localhost:8080/
 
 **Idle vs. interaction:** When the pointer is still for a short moment, the canvas shows **`CENTER.png`** (static). While you move the pointer, the app blends **JPG frames** extracted from your source clips — that motion can look “video-like” but it is **not** the old `ALIVE.mp4` loop. If you still see old behavior, hard-refresh or bump the `?v=` on the script tag in `index.html` (browsers cache ES modules aggressively). After deploying or syncing to another site, load the new `index.html` + `js/app.js`.
 
+## Eye control (webcam)
+
+On desktop the intro offers **Cursor** or **Your eyes · webcam**. Eyes uses
+[WebGazer](https://webgazer.cs.brown.edu/) (`vendor/webgazer.js`, loaded only
+when chosen) with the gaze pipeline ported from PetrifEye (`js/gaze/`):
+
+1. **Calibration:** click each of 3×3 points three times (trains WebGazer).
+2. **Validation:** look at five more points without clicking. Their median
+   raw gaze fits a per-axis affine correction and gives the accuracy shown in
+   the bar at the bottom (`Eyes · ±N px`).
+3. **Live:** correction → median (spikes, blinks) → One Euro (jitter) →
+   fixation hold (a still look stays still) → velocity lead (pays back the
+   filter lag on a jump) → the same entry point the cursor uses.
+
+The bar offers Recalibrate, Show gaze, Camera and Use cursor; Esc during
+calibration returns to the cursor. Camera denied or no face: the cursor
+takes over with a message. Frames never leave the browser. Embedding the
+page in an iframe needs `allow="camera"`. Tests: `npm run check`.
+
 ## Deploy on Vercel (static)
 
 1. Push this repo to GitHub (include `frames/out/` — required at runtime).
