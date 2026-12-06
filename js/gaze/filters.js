@@ -87,8 +87,17 @@ export class MedianFilter2D {
 }
 
 export class FixationDetector {
+  /**
+   * Online fixation filter. A look carries on while each new sample lies
+   * within dispersionPx / 2 of its centre; it ends when two samples in a row
+   * land outside (one is noise, two is the eye moving on).
+   *
+   * Classic I-DT bounds the spread of ALL the fixation's samples instead. On
+   * webcam gaze that spread keeps growing the longer one looks, so a still
+   * look kept breaking every second or so and the pointer jumped.
+   */
   constructor({ dispersionPx = 50, minDurationMs = 100, maxGapMs = 150 } = {}) {
-    this.dispersionPx = dispersionPx;
+    this.radiusPx = dispersionPx / 2;
     this.minDurationMs = minDurationMs;
     // A pause longer than this (blink, dropout) ends a fixation.
     this.maxGapMs = maxGapMs;
@@ -96,23 +105,14 @@ export class FixationDetector {
   }
   reset() {
     this.win = [];
-    this.minX = Infinity;
-    this.maxX = -Infinity;
-    this.minY = Infinity;
-    this.maxY = -Infinity;
+    this.sx = 0;
+    this.sy = 0;
+    this.stray = null;
   }
-  dispersionWith(x, y) {
-    return Math.max(this.maxX, x) - Math.min(this.minX, x) + (Math.max(this.maxY, y) - Math.min(this.minY, y));
-  }
-  recomputeBounds() {
-    this.minX = this.minY = Infinity;
-    this.maxX = this.maxY = -Infinity;
-    for (const s of this.win) {
-      this.minX = Math.min(this.minX, s.x);
-      this.maxX = Math.max(this.maxX, s.x);
-      this.minY = Math.min(this.minY, s.y);
-      this.maxY = Math.max(this.maxY, s.y);
-    }
+  add(s) {
+    this.win.push(s);
+    this.sx += s.x;
+    this.sy += s.y;
   }
   duration() {
     const n = this.win.length;
@@ -120,14 +120,15 @@ export class FixationDetector {
   }
   asFixation() {
     if (this.duration() < this.minDurationMs) return null;
-    let sx = 0;
-    let sy = 0;
-    for (const s of this.win) {
-      sx += s.x;
-      sy += s.y;
-    }
     const n = this.win.length;
-    return { x: sx / n, y: sy / n, start: this.win[0].t, end: this.win[n - 1].t, duration: this.duration(), samples: n };
+    return {
+      x: this.sx / n,
+      y: this.sy / n,
+      start: this.win[0].t,
+      end: this.win[n - 1].t,
+      duration: this.duration(),
+      samples: n,
+    };
   }
   /** Feed one sample; returns a fixation that has just ENDED, or null. */
   push(t, x, y) {
@@ -135,28 +136,22 @@ export class FixationDetector {
     let closed = null;
     const last = this.win[this.win.length - 1];
     if (last && t - last.t > this.maxGapMs) closed = this.flush();
-    if (this.win.length && this.dispersionWith(x, y) > this.dispersionPx) {
-      const fix = this.asFixation();
-      if (fix) {
-        closed = fix;
-        this.reset();
-      } else {
-        // Too short to be a fixation: slide the window start forward.
-        this.win.push({ t, x, y });
-        while (this.win.length > 1) {
-          this.recomputeBounds();
-          if (this.maxX - this.minX + (this.maxY - this.minY) <= this.dispersionPx) break;
-          this.win.shift();
-        }
-        this.recomputeBounds();
+    const s = { t, x, y };
+    const n = this.win.length;
+    if (n && Math.hypot(x - this.sx / n, y - this.sy / n) > this.radiusPx) {
+      if (!this.stray) {
+        this.stray = s;
         return closed;
       }
+      const first = this.stray;
+      closed = this.asFixation() || closed;
+      this.reset();
+      this.add(first);
+      this.add(s);
+      return closed;
     }
-    this.win.push({ t, x, y });
-    this.minX = Math.min(this.minX, x);
-    this.maxX = Math.max(this.maxX, x);
-    this.minY = Math.min(this.minY, y);
-    this.maxY = Math.max(this.maxY, y);
+    this.stray = null; // it was noise: leave it out of the look
+    this.add(s);
     return closed;
   }
   /** The fixation still in progress, or null during a saccade. */

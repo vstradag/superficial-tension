@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MedianFilter2D, OneEuro, FixationDetector, PROFILES } from "../js/gaze/filters.js";
-import { fitAffine, applyCorrection } from "../js/gaze/correction.js";
+import { fitAffine, applyCorrection, pairFromSamples } from "../js/gaze/correction.js";
 import { createGazePipeline } from "../js/gaze/pipeline.js";
 
 // Deterministic noise so the tests never flake.
@@ -48,14 +48,19 @@ test("One Euro (webcam profile) calms a still, jittery eye and still follows a f
   assert.ok(t < 0.6, `reached the new spot in ${Math.round(t * 1000)} ms`);
 });
 
-test("I-DT finds a fixation and its centre when the eye jumps away", () => {
+test("a fixation ends when the eye lands elsewhere, not on one stray sample", () => {
   const det = new FixationDetector({ dispersionPx: 120, minDurationMs: 100 });
   const noise = rng(5);
   let closed = null;
   let t = 0;
   for (; t < 400; t += 33) closed = det.push(t, 300 + noise() * 40, 200 + noise() * 40) || closed;
   assert.equal(closed, null);
-  closed = det.push(t, 1100, 700);
+  assert.equal(det.push(t, 900, 650), null, "one stray sample is noise");
+  t += 33;
+  for (; t < 560; t += 33) closed = det.push(t, 300 + noise() * 40, 200 + noise() * 40) || closed;
+  assert.equal(closed, null, "the look carries on after the stray sample");
+  det.push(t, 1100, 700);
+  closed = det.push(t + 33, 1105, 702);
   assert.ok(closed, "fixation closed by the saccade");
   assert.ok(Math.abs(closed.x - 300) < 15 && Math.abs(closed.y - 200) < 15);
   assert.ok(closed.duration >= 300);
@@ -113,4 +118,34 @@ test("pipeline: a still gaze holds steady, a look elsewhere arrives quickly, a d
   assert.equal(held.x, before.x, "no samples: hold the last place");
   assert.equal(held.y, before.y);
   assert.equal(held.tracking, false, "and say tracking is lost");
+});
+
+test("a validation node turns a burst of raw gaze into one pair, ignoring a blink", () => {
+  const target = { x: 300, y: 200 };
+  const burst = [
+    { x: 340, y: 260 }, { x: 352, y: 248 }, { x: 345, y: 255 },
+    { x: 20, y: 900 }, // blink: WebGazer throws the point across the screen
+    { x: 348, y: 251 }, { x: 343, y: 258 },
+  ];
+  const pair = pairFromSamples(burst, target);
+  assert.deepEqual(pair.actual, target);
+  assert.ok(Math.abs(pair.pred.x - 345) <= 3, `x ${pair.pred.x}`);
+  assert.ok(Math.abs(pair.pred.y - 255) <= 3, `y ${pair.pred.y}`);
+  assert.equal(pairFromSamples(burst.slice(0, 2), target), null, "two samples are not enough");
+});
+
+test("a long still look with webcam noise stays one steady fixation", () => {
+  // WebGazer-level scatter (sd ~65 px) for 8 s: the pointer must not wander or jump.
+  const noise = rng(33);
+  const p = createGazePipeline({ profile: "webgazer" });
+  const outs = [];
+  for (let t = 0; t < 8000; t += 33) outs.push(p.push(t, 640 + noise() * 225, 360 + noise() * 225));
+  const late = outs.filter((o) => o.t >= 2000);
+  assert.ok(std(late.map((o) => o.x)) < 8 && std(late.map((o) => o.y)) < 8, "steady");
+  let worstStep = 0;
+  for (let i = 1; i < late.length; i++) {
+    worstStep = Math.max(worstStep, Math.hypot(late[i].x - late[i - 1].x, late[i].y - late[i - 1].y));
+  }
+  assert.ok(worstStep < 15, `no jumps while still (worst ${worstStep.toFixed(1)} px)`);
+  assert.ok(late.filter((o) => o.fixating).length / late.length > 0.95, "one fixation, not many");
 });

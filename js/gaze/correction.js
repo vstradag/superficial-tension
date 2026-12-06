@@ -62,3 +62,23 @@ export function fitAffine(pairs) {
     ? { correction: candidate, accuracyBefore: before, accuracyAfter: after }
     : { correction: null, accuracyBefore: before, accuracyAfter: before };
 }
+
+const median = (values) => {
+  const s = [...values].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * One validation node: the raw gaze gathered while the visitor looked at
+ * `actual`, reduced to its median so a blink cannot drag it.
+ * @returns {{ pred: {x:number,y:number}, actual: {x:number,y:number} } | null}
+ *   null when there are too few samples to believe.
+ */
+export function pairFromSamples(samples, actual, minSamples = 3) {
+  if (samples.length < minSamples) return null;
+  return {
+    pred: { x: median(samples.map((s) => s.x)), y: median(samples.map((s) => s.y)) },
+    actual: { x: actual.x, y: actual.y },
+  };
+}
