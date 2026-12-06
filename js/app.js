@@ -1,6 +1,8 @@
 import { createPointerState, normalizeToRect } from "./pointer.js";
 import { findKNearest, findNearestToOrigin } from "./gazeFrames.js";
 import { GazeCanvasRenderer } from "./renderGazeCanvas.js";
+import { eyeControlSupported } from "./gaze/webgazer-source.js";
+import { startEyeControl, showNotice } from "./gaze/eye-control.js";
 
 /** Mirror X: screen-left matches subject's left gaze in frame (camera vs viewer). */
 const FLIP_GAZE_X = true;
@@ -176,7 +178,7 @@ function requestFullscreenBestEffort() {
  * @param {HTMLElement} root
  * @param {() => void} fit
  * @param {Partial<{ introSelector: string, introHideMs: number }>} [options]
- * @returns {Promise<{ calX: number, calY: number }>}
+ * @returns {Promise<{ calX: number, calY: number, control: "cursor" | "eyes" }>}
  */
 function waitForIntroDismiss(root, fit, options = {}) {
   const introEl = root.querySelector(
@@ -186,11 +188,11 @@ function waitForIntroDismiss(root, fit, options = {}) {
   const startBtn = root.querySelector("[data-eye-gaze-start]");
 
   if (!(introEl instanceof HTMLElement)) {
-    return Promise.resolve({ calX: 0, calY: 0 });
+    return Promise.resolve({ calX: 0, calY: 0, control: "cursor" });
   }
   if (!(startBtn instanceof HTMLButtonElement)) {
     introEl.classList.add("is-dismissing", "is-hidden");
-    return Promise.resolve({ calX: 0, calY: 0 });
+    return Promise.resolve({ calX: 0, calY: 0, control: "cursor" });
   }
 
   return new Promise((resolve) => {
@@ -198,6 +200,8 @@ function waitForIntroDismiss(root, fit, options = {}) {
       e.preventDefault();
       startBtn.removeEventListener("click", onStart);
       startBtn.disabled = true;
+      const choice = introEl.querySelector('input[name="eyeGazeControl"]:checked');
+      const control = choice instanceof HTMLInputElement && choice.value === "eyes" ? "eyes" : "cursor";
       introEl.classList.add("is-dismissing");
 
       await requestFullscreenBestEffort();
@@ -212,7 +216,7 @@ function waitForIntroDismiss(root, fit, options = {}) {
 
       introEl.classList.add("is-hidden");
       await new Promise((res) => setTimeout(res, introHideMs));
-      resolve({ calX: n.x, calY: n.y });
+      resolve({ calX: n.x, calY: n.y, control });
     };
     startBtn.addEventListener("click", onStart);
   });
@@ -266,6 +270,10 @@ export async function mountEyeGaze(root, options = {}) {
 
   const neutral = findNearestToOrigin(frames);
   const introUi = createIntroController(root);
+  const controlChoice = root.querySelector("[data-eye-gaze-control]");
+  if (controlChoice instanceof HTMLElement) {
+    controlChoice.hidden = reduced || !eyeControlSupported();
+  }
 
   const renderer = new GazeCanvasRenderer({
     canvas,
@@ -297,10 +305,15 @@ export async function mountEyeGaze(root, options = {}) {
   await warmupIntroAssets(renderer, frames, neutral, resolveUrl, introUi);
 
   /** Nose calibration: gaze (0,0) at screen center after start click + fullscreen. */
-  const { calX, calY } = await waitForIntroDismiss(root, fit, options);
+  const { calX, calY, control: chosen } = await waitForIntroDismiss(root, fit, options);
 
   const ro = new ResizeObserver(() => fit());
   ro.observe(root);
+
+  /** Who moves her gaze. Exactly one at a time. */
+  let control = /** @type {"cursor" | "eyes"} */ ("cursor");
+  /** @type {{ stop: () => void } | null} */
+  let eyes = null;
 
   const pointer = createPointerState({
     interpolationX: options.interpolationX,
@@ -309,8 +322,10 @@ export async function mountEyeGaze(root, options = {}) {
   let lastMoveAt = performance.now();
   let lastRawX = 0;
   let lastRawY = 0;
-  /** Ignore tiny mouse jitter so idle can reliably engage. */
-  const MOVE_EPS = 0.003;
+  /** Ignore moves below the input's precision so idle can engage and she
+   *  does not flick between neighbouring frames: a mouse is pixel-exact,
+   *  filtered webcam gaze still wanders a few pixels inside a fixation. */
+  const MOVE_EPS = { cursor: 0.003, eyes: 0.03 };
   /** Let smoothing finish before treating the scene as fully idle. */
   const SETTLE_EPS = 0.0025;
 
@@ -319,7 +334,8 @@ export async function mountEyeGaze(root, options = {}) {
     const { x, y } = normalizeToRect(cx, cy, rect);
     const nx = x - calX;
     const ny = y - calY;
-    const moved = Math.abs(nx - lastRawX) > MOVE_EPS || Math.abs(ny - lastRawY) > MOVE_EPS;
+    const eps = MOVE_EPS[control];
+    const moved = Math.abs(nx - lastRawX) > eps || Math.abs(ny - lastRawY) > eps;
     if (moved) {
       pointer.setRaw(nx, ny);
       lastRawX = nx;
@@ -329,8 +345,24 @@ export async function mountEyeGaze(root, options = {}) {
   };
 
   const onMouseMove = (/** @type {MouseEvent} */ e) => {
-    onPointerClient(e.clientX, e.clientY);
+    if (control === "cursor") onPointerClient(e.clientX, e.clientY);
   };
+
+  const backToCursor = (/** @type {string} */ reason) => {
+    control = "cursor";
+    eyes = null;
+    showNotice(root, reason);
+  };
+
+  if (chosen === "eyes") {
+    control = "eyes";
+    showNotice(root, "Allow the camera. It stays on this page; nothing is uploaded.", 6000);
+    startEyeControl({ root, onGaze: onPointerClient, onExit: backToCursor })
+      .then((handle) => {
+        if (control === "eyes") eyes = handle;
+      })
+      .catch((err) => backToCursor(`${err.message} Using the cursor.`));
+  }
 
   /** @param {TouchEvent} e */
   const onTouchMove = (e) => {
@@ -395,6 +427,7 @@ export async function mountEyeGaze(root, options = {}) {
 
   return () => {
     window.cancelAnimationFrame(rafId);
+    eyes?.stop();
     window.removeEventListener("mousemove", onMouseMove);
     if (touchSurface) {
       touchSurface.removeEventListener("touchstart", onTouchStart);

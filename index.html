@@ -73,10 +73,19 @@
             >
               Loading gaze frames... 0%
             </p>
+            <fieldset class="eye-gaze-intro__control" data-eye-gaze-control hidden>
+              <legend class="visually-hidden">Move her gaze with</legend>
+              <label
+                ><input type="radio" name="eyeGazeControl" value="cursor" checked />Cursor</label
+              >
+              <label
+                ><input type="radio" name="eyeGazeControl" value="eyes" />Your eyes · webcam</label
+              >
+            </fieldset>
           </div>
           <p class="eye-gaze-intro__footer">
-            Use the cursor to interact with the person’s face. She will follow
-            you.<br />
+            Use the cursor, or your own eyes through the webcam, to interact
+            with the person’s face. She will follow you.<br />
             The view will go full screen once loading completes.
           </p>
         </div>
@@ -89,6 +98,6 @@
       </section>
     </main>
     <!-- Bump ?v= when app.js behavior changes (avoids stale cached ES modules). -->
-    <script type="module" src="./js/app.js?v=intro-loading-progress"></script>
+    <script type="module" src="./js/app.js?v=eye-control"></script>
   </body>
 </html>
