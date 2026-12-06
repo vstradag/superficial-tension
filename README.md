@@ -19,7 +19,10 @@ On desktop the intro offers **Cursor** or **Your eyes · webcam**. Eyes uses
 [WebGazer](https://webgazer.cs.brown.edu/) (`vendor/webgazer.js`, loaded only
 when chosen) with the gaze pipeline ported from PetrifEye (`js/gaze/`):
 
-1. **Calibration:** click each of 3×3 points three times (trains WebGazer).
+0. **Set-up:** the camera view shows a face box; centre your face, then
+   Start. That click also enters full screen (browsers only allow it from a
+   click, and the camera prompt or a refusal can undo the first try).
+1. **Calibration:** click each of 3×3 points five times (trains WebGazer).
 2. **Validation:** look at five more points without clicking. Their median
    raw gaze fits a per-axis affine correction and gives the accuracy shown in
    the bar at the bottom (`Eyes · ±N px`).
@@ -27,8 +30,11 @@ when chosen) with the gaze pipeline ported from PetrifEye (`js/gaze/`):
    fixation hold (a still look stays still) → velocity lead (pays back the
    filter lag on a jump) → the same entry point the cursor uses.
 
-The bar offers Recalibrate, Show gaze, Camera and Use cursor; Esc during
-calibration returns to the cursor. Camera denied or no face: the cursor
+A calibration holds only for the view it was made in: if the view changes
+(full screen ends, the window resizes) calibration restarts, and live gaze
+pauses until the view is back or you recalibrate. A Full screen button shows
+whenever the page is not full screen. The bar offers Recalibrate, Show gaze,
+Camera and Use cursor. Camera denied or no face: the cursor
 takes over with a message. Frames never leave the browser. Embedding the
 page in an iframe needs `allow="camera"`. Tests: `npm run check`.
 
