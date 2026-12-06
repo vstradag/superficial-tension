@@ -60,6 +60,8 @@ export function eyeControlSupported() {
 
 export function createWebGazerSource() {
   let wg = null;
+  /** The camera really started; only then is there a stream to stop. */
+  let started = false;
 
   return {
     name: "webgazer",
@@ -77,6 +79,7 @@ export function createWebGazerSource() {
         .applyKalmanFilter(true);
       try {
         await wg.begin();
+        started = true;
       } catch (err) {
         throw new Error(cameraMessage(err));
       }
@@ -102,11 +105,14 @@ export function createWebGazerSource() {
 
     stop() {
       if (!wg) return;
-      wg.removeMouseEventListeners();
       wg.clearGazeListener();
-      wg.stopVideo();
-      wg.end();
+      if (started) {
+        wg.removeMouseEventListeners();
+        wg.stopVideo();
+        wg.end();
+      }
       wg = null;
+      started = false;
     },
   };
 }
